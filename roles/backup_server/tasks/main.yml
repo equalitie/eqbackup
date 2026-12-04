@@ -96,4 +96,4 @@
     mode: '0600'
   loop: "{{ groups.backup_clients }}"
 
-- include: secondary.yml
+- include_tasks: secondary.yml

@@ -68,7 +68,10 @@
   known_hosts:
     path: '/root/.ssh/known_hosts'
     name: "{{ groups.backup_primary[0] }}"
-    key: "{{ lookup('pipe', 'ssh-keyscan -t rsa ' + groups.backup_primary[0]) }}"
+    key: "{{ lookup('pipe', 'ssh-keyscan -t ' + item + ' ' + groups.backup_primary[0]) }}"
+  loop:
+    - rsa
+    - ed25519
 
 - name: add backup server ssh config
   blockinfile:
