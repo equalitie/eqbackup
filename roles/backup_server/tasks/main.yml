@@ -12,10 +12,14 @@
   register: dns_ip
   changed_when: false
 
+# If ansible_host is set to an IPv4 address, use it. Otherwise use DNS:
 # dig +short prints any CNAME chain before the A records, so keep only
 # lines that look like IPv4 addresses.
 - set_fact:
-    client_ipaddrs: "{{ client_ipaddrs + [ item.stdout_lines | select('match', '^\\d+\\.\\d+\\.\\d+\\.\\d+$') | first ] }}"
+    client_ipaddrs: "{{ client_ipaddrs + [ host_ip if host_ip is match(ipv4_re) else (item.stdout_lines | select('match', ipv4_re) | first) ] }}"
+  vars:
+    ipv4_re: '^\d+\.\d+\.\d+\.\d+$'
+    host_ip: "{{ hostvars[item.item].ansible_host | default('') }}"
   loop: "{{ dns_ip.results }}"
   loop_control:
     label: "{{ item.item }}"
