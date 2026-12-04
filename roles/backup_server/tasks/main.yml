@@ -7,13 +7,18 @@
 
 - name: Use DNS for host external IPv4 address
   local_action:
-    module: command /usr/bin/dig +noall +short {{ item }}
+    module: command /usr/bin/dig +noall +short A {{ item }}
   loop: "{{ groups.backup_clients }}"
   register: dns_ip
+  changed_when: false
 
+# dig +short prints any CNAME chain before the A records, so keep only
+# lines that look like IPv4 addresses.
 - set_fact:
-    client_ipaddrs: "{{ client_ipaddrs + [ item.stdout.split('\n') | first ] }}"
+    client_ipaddrs: "{{ client_ipaddrs + [ item.stdout_lines | select('match', '^\\d+\\.\\d+\\.\\d+\\.\\d+$') | first ] }}"
   loop: "{{ dns_ip.results }}"
+  loop_control:
+    label: "{{ item.item }}"
 
 - name: Allow client IP to ssh
   ufw:
