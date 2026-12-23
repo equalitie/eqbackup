@@ -24,11 +24,18 @@ read varpassphrase
 TMPFILE="$(mktemp)"
 TMPWDIR="$(mktemp -d)"
 export GNUPGHOME="$TMPWDIR"
+# pinentry needs this to find the terminal for the passphrase prompt
+if [ -t 0 ]; then
+	export GPG_TTY="$(tty)"
+fi
 
 cat > $TMPFILE <<EOF
  %echo Generating a default key
-     Key-Type: default
-     Subkey-Type: default
+     Key-Type: RSA
+     Key-Length: 4096
+     Subkey-Type: RSA
+     Subkey-Length: 4096
+     Subkey-Usage: encrypt
      Name-Real: $varhostname Backup 
      Name-Comment: Backup
      Name-Email: backup@$varhostname
@@ -39,7 +46,14 @@ cat > $TMPFILE <<EOF
      %echo done
 EOF
 
-gpg --batch --generate-key $TMPFILE >/dev/null 2>&1
+if ! GPGOUTPUT="$(gpg --batch --generate-key $TMPFILE 2>&1)"; then
+	echo
+	echo "Key generation failed:"
+	echo "$GPGOUTPUT"
+	rm $TMPFILE
+	rm -r $TMPWDIR
+	exit 1
+fi
 FINGERPRINT="$(gpg --list-signatures --with-colons backup@$varhostname | awk -F: '/^sig:/ { print $13; exit; }')"
 ls gpg_keys/$varhostname.gpg >/dev/null 2>&1
 EXISTS=$?
