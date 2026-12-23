@@ -1,0 +1,7 @@
+---
+skip_list:
+  # Variable names are the public interface used by existing inventories.
+  - var-naming[no-role-prefix]
+exclude_paths:
+  # INI format example inventory, despite the extension.
+  - hosts.yml

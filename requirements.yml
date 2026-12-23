@@ -1,0 +1,5 @@
+---
+collections:
+  # Provides the ufw module. Already included in the full "ansible" package,
+  # only needs installing when using plain ansible-core.
+  - name: community.general
