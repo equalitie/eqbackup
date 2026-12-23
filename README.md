@@ -41,13 +41,13 @@ should contain a single host.
 backup_primary. The remote user used to back up the specific system
 should be specified as `backup_user` (in order to avoid creating
 invalid usernames featuring "." characters etc). In addition to the
-backup paths configured by default in `vars.yml`, per-host rules can
+backup paths configured by default in the role `defaults/main.yml`, per-host rules can
 be set via `backup_exclude` and `backup_include` to customise the list
 of directories to be backed up.
 
-Some additional configuration can be changed in `vars.yml`, such as the
-username used for secondary backups, the duplicity version and the
-default backup paths.
+Some additional configuration has defaults in each role's
+`defaults/main.yml`, such as the username used for secondary backups and
+the default backup paths. Override them in your inventory.
 
 The easy way to start is to copy the `hosts.yml` file to `inventory`
 and edit the `inventory` file to fit your hosts. We will default to use
@@ -57,7 +57,12 @@ the file `inventory` for your production setup. If you change this use the
 Warning: You will need to manually set systems timezone since we do not
 want to overwrite any existing time zone setting deployed by other methods.
 
-Also these roles expect Debian 9+ and Ansible 2.8+
+These roles expect Debian 12+ or Ubuntu 24.04+ on all hosts, and
+ansible-core 2.15+ with the `community.general` collection on the controller.
+The collection is part of the full `ansible` package. If you only have
+`ansible-core`, install it with:
+
+    ansible-galaxy collection install -r requirements.yml
 
 Generating SSH keys for a client host
 --------

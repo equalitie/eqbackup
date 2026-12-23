@@ -1,97 +1,71 @@
 ---
 - name: Install necessary packages for backup
-  apt:
+  ansible.builtin.apt:
     name:
-      - gnupg
       - backupninja
       - duplicity
+      - gnupg
+      # Needed by the pexpect+sftp:// backend. Only a recommended package
+      # of duplicity before Debian 13.
+      - python3-pexpect
+      - python3-paramiko
+      - python3-setuptools
     state: present
+    update_cache: true
+    cache_valid_time: 3600
 
-- local_action:
-    module: command
+- name: Generate missing secondary ssh key on the controller
+  ansible.builtin.command:
     cmd: "ssh-keygen -f ssh_keys/secondary.id_rsa -t rsa -b 4096 -q -N ''"
-    args:
-      creates: "ssh_keys/secondary.id_rsa"
+    chdir: "{{ playbook_dir }}"
+    creates: ssh_keys/secondary.id_rsa
+  delegate_to: localhost
   become: false
 
-- file:
-    path: /root/.ssh
+- name: Create backup cache and root ssh directories
+  ansible.builtin.file:
+    path: "{{ item }}"
     state: directory
     owner: root
     group: root
     mode: '0700'
+  loop:
+    - /var/cache/backupninja
+    - /root/.ssh
 
-- file:
-    path: /var/cache/backupninja
-    state: directory
-    owner: root
-    group: root
-    mode: '0700'
-
-- name: install secondary backup ssh key
-  copy:
+- name: Install secondary backup ssh key
+  ansible.builtin.copy:
     src: ssh_keys/secondary.id_rsa
     dest: /root/.ssh/id_rsa.secondary
     owner: root
     group: root
     mode: '0600'
+  diff: false
 
-- name: copy backup GPG key
-  copy:
+- name: Copy backup GPG key
+  ansible.builtin.copy:
     src: gpg_keys/secondary.gpg
     dest: /root/gnupg.import.gpg
     owner: root
     group: root
     mode: '0600'
+  diff: false
 
-- shell: gpg -K "{{ gpg_keyid }}"
-  register: key_installed
-  ignore_errors: True
-
-- name: import GPG key
-  command: gpg --batch --import /root/gnupg.import.gpg
-  when: key_installed is defined and key_installed.failed
-
-- name: setup GPG trust
-  template:
-    src: owner_trust.j2
-    dest: /root/owner_trust
-
-- name: Import GPG trust
-  command: gpg --import-ownertrust /root/owner_trust
-
-- name: set secondary_server var
-  set_fact:
-    secondary_server: "{{ groups.backup_secondary | first }}"
-
-
-- name: install duplicity job
-  template:
-    src: secondary.dup.j2
-    dest: /etc/backup.d/secondary.dup
-    mode: '0700'
-
-- name: install backupninja conf
-  template:
-    src: backupninja.conf.j2
-    dest: /etc/backupninja.conf
-    owner: root
-    group: root
-    mode: '0600'
-
-- name: add secondary server known_hosts
-  known_hosts:
-    path: '/root/.ssh/known_hosts'
+# Recent ssh-keyscan versions print "# host" banner lines on stdout. Drop them,
+# otherwise every run adds duplicate entries.
+- name: Add secondary server known_hosts
+  ansible.builtin.known_hosts:
+    path: /root/.ssh/known_hosts
     name: "{{ groups.backup_secondary[0] }}"
-    key: "{{ lookup('pipe', 'ssh-keyscan -t ' + item + ' ' + groups.backup_secondary[0]) }}"
+    key: "{{ lookup('ansible.builtin.pipe', 'ssh-keyscan -t ' + item + ' ' + groups.backup_secondary[0] + ' | sed /^#/d') }}"
   loop:
     - rsa
     - ed25519
 
-- name: add secondary server ssh config
-  blockinfile:
+- name: Add secondary server ssh config
+  ansible.builtin.blockinfile:
     path: /root/.ssh/config
-    create: yes
+    create: true
     owner: root
     group: root
     mode: '0600'
@@ -101,3 +75,44 @@
         hostname {{ groups.backup_secondary[0] }}
         IdentityFile /root/.ssh/id_rsa.secondary
         {{ 'IdentitiesOnly yes' if ssh_identities_only | bool else '' }}
+
+- name: Check if the GPG key is already imported
+  ansible.builtin.command:
+    argv: [gpg, --batch, -K, "{{ gpg_keyid }}"]
+  register: key_installed
+  changed_when: false
+  failed_when: false
+
+- name: Import GPG key
+  ansible.builtin.command: gpg --batch --import /root/gnupg.import.gpg
+  when: key_installed.rc != 0
+  changed_when: true
+
+- name: Set ultimate trust on the GPG key
+  ansible.builtin.command:
+    cmd: gpg --batch --import-ownertrust
+    stdin: "{{ gpg_keyid }}:6:"
+  register: ownertrust
+  # gpg only reports something when the trust value is new or different
+  changed_when: "'ownertrust' in ownertrust.stderr"
+
+- name: Set secondary_server var
+  ansible.builtin.set_fact:
+    secondary_server: "{{ groups.backup_secondary | first }}"
+
+- name: Install duplicity job
+  ansible.builtin.template:
+    src: secondary.dup.j2
+    dest: /etc/backup.d/secondary.dup
+    owner: root
+    group: root
+    mode: '0600'
+  diff: false
+
+- name: Install backupninja conf
+  ansible.builtin.template:
+    src: backupninja.conf.j2
+    dest: /etc/backupninja.conf
+    owner: root
+    group: root
+    mode: '0600'

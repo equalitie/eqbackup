@@ -1,10 +1,5 @@
 ---
-- name: reload SSHd
-  systemd:
-    name: ssh
-    state: reloaded
-
-- name: restart SSHd
-  systemd:
+- name: Restart SSHd
+  ansible.builtin.systemd_service:
     name: ssh
     state: restarted

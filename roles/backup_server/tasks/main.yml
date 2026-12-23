@@ -1,13 +1,15 @@
 ---
 - name: Install ufw
-  apt:
-    name:
-      - ufw
+  ansible.builtin.apt:
+    name: ufw
     state: present
+    update_cache: true
+    cache_valid_time: 3600
 
 - name: Use DNS for host external IPv4 address
-  local_action:
-    module: command /usr/bin/dig +noall +short A {{ item }}
+  ansible.builtin.command: /usr/bin/dig +noall +short A {{ item }}
+  delegate_to: localhost
+  become: false
   loop: "{{ groups.backup_clients }}"
   register: dns_ip
   changed_when: false
@@ -15,8 +17,9 @@
 # If ansible_host is set to an IPv4 address, use it. Otherwise use DNS:
 # dig +short prints any CNAME chain before the A records, so keep only
 # lines that look like IPv4 addresses.
-- set_fact:
-    client_ipaddrs: "{{ client_ipaddrs + [ host_ip if host_ip is match(ipv4_re) else (item.stdout_lines | select('match', ipv4_re) | first) ] }}"
+- name: Build the list of client IPv4 addresses
+  ansible.builtin.set_fact:
+    client_ipaddrs: "{{ client_ipaddrs + [host_ip if host_ip is match(ipv4_re) else (item.stdout_lines | select('match', ipv4_re) | first)] }}"
   vars:
     ipv4_re: '^\d+\.\d+\.\d+\.\d+$'
     host_ip: "{{ hostvars[item.item].ansible_host | default('') }}"
@@ -25,58 +28,66 @@
     label: "{{ item.item }}"
 
 - name: Allow client IP to ssh
-  ufw:
+  community.general.ufw:
     rule: allow
     from_ip: '{{ item }}'
     port: ssh
-    proto: 'tcp'
+    proto: tcp
     comment: 'Backup'
   loop: "{{ client_ipaddrs }}"
 
-- group:
+- name: Create group for backup users
+  ansible.builtin.group:
     name: backupusers
 
-- user:
+- name: Create a backup user per client
+  ansible.builtin.user:
     name: "{{ item }}"
     comment: "Backup user for {{ item }}"
     group: backupusers
     home: /
-    createhome: no
+    create_home: false
   loop: "{{ groups.backup_clients }}"
 
-- file:
+# sshd requires each chroot directory, and everything above it, to be owned
+# by root and not writable by anyone else.
+- name: Create backup root directory
+  ansible.builtin.file:
     path: /home/backup
+    owner: root
     group: backupusers
     state: directory
     mode: '0750'
 
-- file:
+- name: Create chroot directory per client
+  ansible.builtin.file:
     path: "/home/backup/{{ item }}"
     owner: root
     group: backupusers
     state: directory
-    recurse: yes
     mode: '0750'
   loop: "{{ groups.backup_clients }}"
 
-- file:
+- name: Create .ssh directory per client
+  ansible.builtin.file:
     path: "/home/backup/{{ item }}/.ssh"
     owner: "{{ item }}"
     group: backupusers
     state: directory
-    recurse: yes
     mode: '0750'
   loop: "{{ groups.backup_clients }}"
 
-- file:
+- name: Create backup destination directory per client
+  ansible.builtin.file:
     path: "/home/backup/{{ item }}/{{ item }}"
     owner: "{{ item }}"
     group: backupusers
     state: directory
-    recurse: yes
+    mode: '0750'
   loop: "{{ groups.backup_clients }}"
 
-- blockinfile:
+- name: Restrict backup users to chrooted sftp
+  ansible.builtin.blockinfile:
     path: /etc/ssh/sshd_config
     block: |
       Match group backupusers
@@ -86,18 +97,20 @@
          AllowTcpForwarding no
          ForceCommand internal-sftp
     insertafter: EOF
-  notify:
-    - restart SSHd
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart SSHd
 
-- local_action:
-    module: command
+- name: Generate missing client ssh keys on the controller
+  ansible.builtin.command:
     cmd: "ssh-keygen -f ssh_keys/{{ item }}.id_rsa -t rsa -b 4096 -q -N ''"
-    args:
-      creates: "ssh_keys/{{ item }}.id_rsa"
+    chdir: "{{ playbook_dir }}"
+    creates: "ssh_keys/{{ item }}.id_rsa"
+  delegate_to: localhost
   become: false
   loop: "{{ groups.backup_clients }}"
 
-- copy:
+- name: Install authorized key per client
+  ansible.builtin.copy:
     src: "ssh_keys/{{ item }}.id_rsa.pub"
     dest: "/home/backup/{{ item }}/.ssh/authorized_keys"
     owner: "{{ item }}"
@@ -105,4 +118,5 @@
     mode: '0600'
   loop: "{{ groups.backup_clients }}"
 
-- include_tasks: secondary.yml
+- name: Configure the backup of the primary to the secondary
+  ansible.builtin.include_tasks: secondary.yml

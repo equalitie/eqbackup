@@ -1,13 +1,14 @@
 ---
-- name: make restore dir in playbook root
-  file:
+- name: Make restore dir in playbook root
+  ansible.builtin.file:
     path: "{{ playbook_dir }}/restore"
     state: directory
     mode: '0700'
   tags:
     - checkpoint
 
-- pause:
+- name: Ask whether to make a checkpoint
+  ansible.builtin.pause:
     prompt: |
 
             We are now done. If you have just added or changed
@@ -20,7 +21,17 @@
   tags:
     - checkpoint
 
-- shell: "cd {{ playbook_dir }} && tar acvf restore/restore-{{ ansible_date_time.iso8601_basic_short }}.tar.gz {{ ansible_inventory_sources | first | basename }} gpg_keys/ ssh_keys/"
+- name: Create checkpoint tar file
+  ansible.builtin.command:
+    argv:
+      - tar
+      - -czvf
+      - "restore/restore-{{ ansible_facts['date_time'].iso8601_basic_short }}.tar.gz"
+      - "{{ ansible_inventory_sources | first | basename }}"
+      - gpg_keys/
+      - ssh_keys/
+    chdir: "{{ playbook_dir }}"
+  changed_when: true
   when: restore_y.user_input == "y"
   tags:
     - checkpoint

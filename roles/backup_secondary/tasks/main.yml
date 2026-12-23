@@ -1,64 +1,71 @@
 ---
 - name: Install ufw
-  apt:
-    name:
-      - ufw
+  ansible.builtin.apt:
+    name: ufw
     state: present
+    update_cache: true
+    cache_valid_time: 3600
 
 - name: Lookup external IPv4 address for backup_primary
-  local_action:
-    module: command /usr/bin/dig +noall +short {{ groups.backup_primary | first }}
+  ansible.builtin.command: /usr/bin/dig +noall +short A {{ groups.backup_primary | first }}
+  delegate_to: localhost
+  become: false
   register: backup_primary_lookup
+  changed_when: false
 
+# dig +short prints any CNAME chain before the A records, so keep only
+# lines that look like IPv4 addresses.
 - name: Allow backup primary IP to ssh
-  ufw:
+  community.general.ufw:
     rule: allow
-    from_ip: '{{ backup_primary_lookup.stdout }}'
+    from_ip: "{{ backup_primary_lookup.stdout_lines | select('match', '^\\d+\\.\\d+\\.\\d+\\.\\d+$') | first }}"
     port: ssh
-    proto: 'tcp'
+    proto: tcp
     comment: 'Backup Primary'
 
-- group:
+- name: Create secondary backup group
+  ansible.builtin.group:
     name: "{{ secondary_user }}"
 
-- user:
+- name: Create secondary backup user
+  ansible.builtin.user:
     name: "{{ secondary_user }}"
     group: "{{ secondary_user }}"
     comment: "Secondary backup user"
-    createhome: no
+    create_home: false
     home: /
 
-- file:
+# sshd requires the chroot directory to be owned by root and not writable
+# by anyone else.
+- name: Create chroot directory
+  ansible.builtin.file:
     path: "/home/{{ secondary_user }}"
     owner: root
     group: "{{ secondary_user }}"
     state: directory
-    recurse: yes
+    mode: '0755'
 
-- file:
-    path: "/home/{{ secondary_user }}/.ssh"
+- name: Create .ssh and backup directories inside the chroot
+  ansible.builtin.file:
+    path: "/home/{{ secondary_user }}/{{ item }}"
     owner: "{{ secondary_user }}"
     group: "{{ secondary_user }}"
     state: directory
     mode: '0700'
-    recurse: yes
+  loop:
+    - .ssh
+    - primary
 
-- file:
-    path: "/home/{{ secondary_user }}/primary"
-    owner: "{{ secondary_user }}"
-    group: "{{ secondary_user }}"
-    state: directory
-    mode: '0700'
-    recurse: yes
-
-- copy:
+- name: Install authorized key for the primary server
+  ansible.builtin.copy:
     src: ssh_keys/secondary.id_rsa.pub
     dest: "/home/{{ secondary_user }}/.ssh/authorized_keys"
     owner: "{{ secondary_user }}"
     group: "{{ secondary_user }}"
     mode: '0600'
 
-- blockinfile:
+- name: Restrict the secondary backup user to chrooted sftp
+  ansible.builtin.blockinfile:
     path: /etc/ssh/sshd_config
     block: |
       Match user {{ secondary_user }}
@@ -68,5 +75,5 @@
          AllowTcpForwarding no
          ForceCommand internal-sftp
     insertafter: EOF
-  notify:
-    - restart SSHd
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart SSHd

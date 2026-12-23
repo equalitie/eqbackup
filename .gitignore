@@ -4,3 +4,4 @@ gpg_keys/*gpg
 *.retry
 inventory
 restore/
+.ansible/

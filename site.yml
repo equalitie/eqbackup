@@ -1,20 +1,24 @@
 ---
-- hosts: backup_primary
-  become: yes
+- name: Configure the primary backup server
+  hosts: backup_primary
+  become: true
   roles:
     - backup_server
 
-- hosts: backup_secondary
-  become: yes
+- name: Configure the secondary backup server
+  hosts: backup_secondary
+  become: true
   roles:
     - backup_secondary
 
-- hosts: backup_clients
-  become: yes
+- name: Configure the backup clients
+  hosts: backup_clients
+  become: true
   roles:
     - backup_client
 
-- hosts: localhost
-  become: yes
+- name: Create a local recovery checkpoint
+  hosts: localhost
+  become: true
   roles:
     - local
